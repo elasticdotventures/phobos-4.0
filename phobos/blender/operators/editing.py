@@ -1833,7 +1833,7 @@ class DefineJointConstraintsOperator(Operator):
         """
         obj = context.active_object
         self.name = ""
-        if any([k.startswith("joint") for k in obj.keys()]):
+        if obj is not None and any(k.startswith("joint") for k in obj.keys()):
             if "joint/limits/lower" in obj:
                 self.lower = obj["joint/limits/lower"]
             if "joint/limits/upper" in obj:
@@ -1841,13 +1841,30 @@ class DefineJointConstraintsOperator(Operator):
             if "joint/limits/effort" in obj:
                 self.maxeffort = obj["joint/limits/effort"]
             if "joint/limits/velocity" in obj:
-                self.maxspeed = obj["joint/limits/velocity"]
+                # NB: operator property is `maxvelocity`, not `maxspeed`
+                self.maxvelocity = obj["joint/limits/velocity"]
+            if "joint/limits/lower2" in obj:
+                self.lower2 = obj["joint/limits/lower2"]
+            if "joint/limits/upper2" in obj:
+                self.upper2 = obj["joint/limits/upper2"]
+            if "joint/limits/effort2" in obj:
+                self.maxeffort2 = obj["joint/limits/effort2"]
+            if "joint/limits/velocity2" in obj:
+                self.maxvelocity2 = obj["joint/limits/velocity2"]
             if "joint/type" in obj:
                 self.joint_type = obj["joint/type"]
             if "joint/axis" in obj:
                 self.axis = obj["joint/axis"]
-            self.name = obj.get("joint/name", obj.name)
-        return self.execute(context)
+            if "joint/axis2" in obj:
+                self.axis2 = obj["joint/axis2"]
+            self.name = obj.get("joint/name", "")
+        # Always show a modal props dialog (this is the fix for the
+        # "Joint Name clears on focus loss" symptom: previously invoke()
+        # returned execute() immediately so re-edits had no UI). Blender's
+        # default invoke() already calls invoke_props_dialog for an
+        # Operator with a custom draw(), but we keep an explicit invoke()
+        # so the property seeding above runs once before the dialog opens.
+        return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         """
