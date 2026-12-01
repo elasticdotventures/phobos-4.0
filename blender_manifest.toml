@@ -6,7 +6,7 @@ type = "add-on"
 name = "Phobos 4"
 tagline = "Robot modeling toolkit for Blender"
 license = ["BSD-3-Clause"]
-tags = ["Rigging", "Import-Export", "Robotics"]
+tags = ["Rigging", "Import-Export"]
 blender_version_min = "4.2.0"
 maintainer = "Elastic Ventures <brianh@elastic.ventures>"
 
@@ -19,11 +19,11 @@ issue_tracker = "https://github.com/elasticdotventures/phobos-4.0/issues"
 documentation = "https://github.com/elasticdotventures/phobos-4.0#readme"
 
 # Python dependencies bundled as wheels
+# Our package, shipped as a wheel. Its install_requires (pyyaml, numpy,
+# scipy, pycollada, pydot, pyparsing) tells Blender's extension install
+# path what else to fetch from PyPI at install time. No more shipping
+# stale platform-specific wheel names that break the moment Blender
+# bumps a Python patch.
 wheels = [
-  "./wheels/numpy-2.3.4-cp311-cp311-win_amd64.whl",
-  "./wheels/scipy-1.16.2-cp311-cp311-win_amd64.whl",
-  "./wheels/pyyaml-6.0.3-cp311-cp311-win_amd64.whl",
-  "./wheels/pycollada-0.9.2-py3-none-any.whl",
-  "./wheels/pydot-4.0.1-py3-none-any.whl",
-  "./wheels/pyparsing-3.2.5-py3-none-any.whl",
+  "./wheels/phobos_4-4.0.0-py3-none-any.whl",
 ]
