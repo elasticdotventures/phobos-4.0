@@ -1,0 +1,141 @@
+name: Test Blender 5.3.0 (smoke)
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "phobos/**"
+      - "bl_ext/**"
+      - "tests/**"
+      - "pyproject.toml"
+      - "blender_manifest.toml"
+      - "tests/testrunner.py"
+      - "Dockerfile"
+      - ".github/workflows/test-blender-5.3.yml"
+  workflow_dispatch:
+
+jobs:
+  test-blender-5.3:
+    name: Blender 5.3.0 on ${{ matrix.os }}
+    # Run inside the uv container so uv is on PATH from image start;
+    # matches the Dockerfile's `COPY --from=ghcr.io/astral-sh/uv` pattern.
+    container:
+      image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      UV_LINK_MODE: copy
+      UV_COMPILE_BYTECODE: 1
+      BLENDER_VERSION: "5.3.0"
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install Blender ${{ env.BLENDER_VERSION }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/blender"
+        cd "$RUNNER_TEMP/blender"
+        case "${{ matrix.os }}" in
+          ubuntu-latest)
+            BLENDER_URL="https://download.blender.org/release/Blender5.3/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+            curl -fL --retry 3 -o blender.tar.xz "$BLENDER_URL"
+            tar -xJf blender.tar.xz
+            BLENDER_DIR=$(find . -maxdepth 1 -type d -name 'blender-*' | head -1)
+            echo "BLENDER_EXECUTABLE=$(pwd)/${BLENDER_DIR}/blender" >> $GITHUB_ENV
+            echo "BLENDER_PYTHON=$(pwd)/${BLENDER_DIR}/5.3/python/bin/python3.13" >> $GITHUB_ENV
+            ;;
+          macos-latest)
+            BLENDER_URL="https://download.blender.org/release/Blender5.3/blender-${BLENDER_VERSION}-macos-arm64.dmg"
+            curl -fL --retry 3 -o blender.dmg "$BLENDER_URL"
+            hdiutil attach -nobrowse -readonly -mountpoint /Volumes/blender blender.dmg
+            cp -R /Volumes/blender/Blender.app "$RUNNER_TEMP/blender/"
+            hdiutil detach /Volumes/blender
+            echo "BLENDER_EXECUTABLE=$RUNNER_TEMP/blender/Blender.app/Contents/MacOS/Blender" >> $GITHUB_ENV
+            echo "BLENDER_PYTHON=$RUNNER_TEMP/blender/Blender.app/Contents/Resources/5.3/python/bin/python3.13" >> $GITHUB_ENV
+            ;;
+          windows-latest)
+            BLENDER_URL="https://download.blender.org/release/Blender5.3/blender-${BLENDER_VERSION}-windows-x64.zip"
+            curl -fL --retry 3 -o blender.zip "$BLENDER_URL"
+            unzip -q blender.zip
+            BLENDER_DIR=$(find . -maxdepth 1 -type d -name 'blender-*' | head -1)
+            BLENDER_DIR_WIN=$(cygpath -w "$(pwd)/${BLENDER_DIR}")
+            echo "BLENDER_EXECUTABLE=${BLENDER_DIR_WIN}\\\\blender.exe" >> $GITHUB_ENV
+            echo "BLENDER_PYTHON=${BLENDER_DIR_WIN}\\\\5.3\\\\python\\\\bin\\\\python.exe" >> $GITHUB_ENV
+            ;;
+        esac
+
+    - name: Cache uv
+      uses: actions/cache@v4
+      with:
+        path: /root/.cache/uv
+        key: ${{ runner.os }}-uv-blendertest-${{ hashFiles('**/uv.lock') }}
+        restore-keys: ${{ runner.os }}-uv-blendertest-
+
+    # uv is on PATH from the container image; no setup-uv action needed.
+    - name: Sync dev + blender-test groups
+      run: uv sync --frozen --group dev --group blender-test
+
+    - name: Build extension
+      run: uv run python build_extension.py --ensure-cp311
+
+    - name: Install extension into a temporary user-scripts dir
+      shell: bash
+      run: |
+        set -euo pipefail
+        EXT_DIR="$RUNNER_TEMP/blender-extensions/user_default"
+        mkdir -p "$EXT_DIR"
+        unzip -o dist/phobos_4.zip -d "$EXT_DIR"
+        echo "INSTALLED_EXT_DIR=$EXT_DIR" >> $GITHUB_ENV
+
+    # Smoke test against Blender 5.3.0 with the addon enabled. Exercises
+    # DefineJointConstraintsOperator (regression covered by #5) and any
+    # Blender 5.x wire-up issues that don't need a display.
+    - name: Run Blender ${{ env.BLENDER_VERSION }} smoke test
+      shell: bash
+      env:
+        BLENDER_EXECUTABLE: ${{ env.BLENDER_EXECUTABLE }}
+        BLENDER_USER_SCRIPTS: ${{ env.INSTALLED_EXT_DIR }}
+      run: |
+        set -euo pipefail
+        "$BLENDER_EXECUTABLE" \
+          --factory-startup \
+          --background \
+          --python-exit-code 1 \
+          --python-expr "
+        import sys
+        import addon_utils
+        loaded, enabled = addon_utils.check('phobos_4')
+        if not loaded:
+            print('FAIL: phobos_4 addon did not load', file=sys.stderr)
+            sys.exit(2)
+        if not enabled:
+            print('FAIL: phobos_4 addon loaded but not enabled', file=sys.stderr)
+            sys.exit(3)
+        print('OK: phobos_4 loaded and enabled')
+        try:
+            from phobos.blender.operators.editing import DefineJointConstraintsOperator
+            assert DefineJointConstraintsOperator.bl_idname == 'phobos.define_joint_constraints'
+            assert hasattr(DefineJointConstraintsOperator, 'invoke')
+            assert hasattr(DefineJointConstraintsOperator, 'draw')
+            print('OK: DefineJointConstraintsOperator registers correctly')
+        except Exception as e:
+            print(f'FAIL: DefineJointConstraintsOperator broken: {e}', file=sys.stderr)
+            sys.exit(4)
+        sys.exit(0)
+        "
+
+    - name: Upload Blender smoke test log
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: blender-${{ env.BLENDER_VERSION }}-${{ matrix.os }}-log
+        path: |
+          dist/
+          *.log
+        retention-days: 7
+        if-no-files-found: ignore

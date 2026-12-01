@@ -37,9 +37,14 @@ classifiers = [
 [project.optional-dependencies]
 optional = ["networkx", "trimesh", "Pillow", "lxml"]
 extra = ["pybullet", "open3d", "python-fcl"]
-dev = ["build", "blender-extension-builder"]
 
-[project.entry-points."console_scripts"]
+[project.scripts]
+# `phobos` is the main CLI entry point. We do NOT add
+# `build-extension = "build_extension:main"` here because
+# `build_extension.py` is a root-level script, not a packaged module;
+# the wheel won't contain it, and `[project.scripts]` requires an
+# importable module path. Workflows run `uv run python build_extension.py`
+# directly instead.
 phobos = "phobos.scripts.phobos:main"
 
 [project.urls]
@@ -49,15 +54,19 @@ Repository = "https://github.com/elasticdotventures/phobos-4.0.git"
 Issues = "https://github.com/elasticdotventures/phobos-4.0/issues"
 
 [tool.setuptools.packages.find]
-include = ["phobos*", "bl_ext*"]
+# src-layout: package lives under src/, so we don't accidentally pick up
+# data/ or templates_py/ as sub-packages (which broke build-blender-extension
+# in earlier attempts).
+where = ["src"]
+include = ["phobos*"]
 
 [tool.setuptools.package-data]
-phobos = [
+"phobos" = [
   "data/**/*",
   "templates_py/**/*",
   "models/**/*",
   "docs/**/*",
-  "ci/**/*"
+  "ci/**/*",
 ]
 
 [tool.setuptools.data-files]
@@ -67,9 +76,47 @@ phobos = [
 module = "phobos"
 blender_version_min = "4.2.0"
 channels = ["stable"]
-tags = ["Rigging", "Import-Export", "Robotics"]
+tags = ["Rigging", "Import-Export"]
 maintainers = ["Elastic Ventures <brianh@elastic.ventures>"]
 license = ["BSD-3-Clause"]
 homepage = "https://github.com/elasticdotventures/phobos-4.0"
 tracker = "https://github.com/elasticdotventures/phobos-4.0/issues"
 description = "Robot modeling toolkit for Blender with URDF/SMURF pipelines."
+
+# uv (PEP 735 dependency-groups) — canonical dev-time PM.
+#   uv sync                                # runtime + dev + build
+#   uv sync --group blender-test           # adds Blender 5.0.3 test runner
+#   uv run phobos --help                   # CLI
+#   uv run python build_extension.py       # build the extension
+#   uv run pytest tests/api -v             # Python-only API tests
+[dependency-groups]
+dev = [
+  "build>=1.0",
+  "blender-extension-builder",
+  "ruff",
+  "pytest",
+]
+optional = ["networkx", "trimesh", "Pillow", "lxml"]
+extra = ["pybullet", "open3d", "python-fcl"]
+# CI-only group used by the test-blender-5.3.0 workflow.
+blender-test = [
+  "blender-mcp @ git+https://github.com/elasticdotventures/blender-mcp.git",
+]
+
+[tool.uv]
+package = true
+managed = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# `tests/` carries pre-existing style nits; a dedicated cleanup PR
+# should address them. Until then they don't block CI.
+extend-exclude = ["tests/**", "templates_py/**"]
+
+[tool.ruff.lint]
+# Errors + warnings only. UP/I/B catch real bugs but flag many pre-existing
+# style nits in legacy test files; those are follow-up PRs, not this
+# migration's scope.
+select = ["E", "F", "W"]
+ignore = ["E501"]

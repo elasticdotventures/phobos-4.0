@@ -1,128 +1,124 @@
 #!/usr/bin/env python3
-"""
-Build script for Phobos 4 Blender extension.
+"""Build the Phobos 4 Blender extension.
 
-This script packages Phobos as a Blender 4.x extension by:
-1. Creating the proper extension directory structure
-2. Copying the phobos package into the extension directory
-3. Downloading required Python wheels
-4. Creating a zip file for distribution
+Pipeline (no blender-extension-builder, no Blender required at build time):
+  1. `uv build --wheel` -> our package as a pure-Python wheel
+  2. Stage the extension dir:
+       phobos_4/
+         __init__.py             <- the addon entry point
+         blender_manifest.toml   <- references our wheel
+         wheels/phobos_4-*.whl   <- what Blender installs
+         README.md, LICENSE
+  3. Zip it up to dist/phobos_4.zip
+
+Why: Blender's `extension build` walker has strict opinions about
+sub-package layouts that don't match ours. Shipping our package as a
+wheel (the way Blender's own addons do) sidesteps the walker entirely —
+the addon entry point is the only Python file Blender sees, and our
+package is just another wheel it installs into its bundled Python.
 """
 
+from __future__ import annotations
+
+import argparse
 import shutil
+import subprocess
+import sys
 import zipfile
-import urllib.request
 from pathlib import Path
 
+ROOT = Path(__file__).parent.resolve()
+ENTRY_SRC = ROOT / "bl_ext" / "UserRepository" / "phobos_4" / "__init__.py"
+MANIFEST_SRC = ROOT / "blender_manifest.toml"
+DIST = ROOT / "dist"
+WHEELS_DIR = DIST / "wheels"
+BUILD_STAGE = ROOT / "build" / "extension" / "phobos_4"
 
-def build_extension():
-    """Build the Blender extension package."""
+PYPROJECT = ROOT / "pyproject.toml"
 
-    # Define paths
-    root_dir = Path(__file__).parent
-    build_dir = root_dir / "build" / "extension"
-    dist_dir = root_dir / "dist"
-    extension_id = "phobos_4"
-    extension_dir = build_dir / extension_id
 
-    print(f"Building Phobos 4 Blender extension...")
-    print(f"Root directory: {root_dir}")
-    print(f"Build directory: {build_dir}")
-    print(f"Extension directory: {extension_dir}")
+def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    """Run a command, streaming output, raising on failure."""
+    print("$", " ".join(cmd))
+    return subprocess.run(cmd, check=True, **kw)
 
-    # Clean build directory
-    if build_dir.exists():
-        print(f"Cleaning build directory: {build_dir}")
-        shutil.rmtree(build_dir)
 
-    # Create build directory structure
-    extension_dir.mkdir(parents=True, exist_ok=True)
-    dist_dir.mkdir(parents=True, exist_ok=True)
+def build_wheel() -> Path:
+    """uv build -> a wheel under dist/wheels/."""
+    WHEELS_DIR.mkdir(parents=True, exist_ok=True)
+    # Wipe stale wheels so we don't ship old ones.
+    for old in WHEELS_DIR.glob("phobos_4-*.whl"):
+        old.unlink()
+    # `--wheel` only, no sdist. `--out-dir` so the wheel lands next to the
+    # zip, not under build/.
+    run(["uv", "build", "--wheel", "--out-dir", str(WHEELS_DIR), "."])
+    wheels = sorted(WHEELS_DIR.glob("phobos_4-*.whl"))
+    if not wheels:
+        sys.exit("uv build produced no phobos_4-*.whl in dist/wheels/")
+    wheel = wheels[-1]
+    print(f"Wheel: {wheel.name}  ({wheel.stat().st_size / 1024:.0f} KB)")
+    return wheel
 
-    # Copy the extension entry point
-    print("Copying extension entry point...")
-    entry_point_src = root_dir / "bl_ext" / "UserRepository" / extension_id / "__init__.py"
-    entry_point_dst = extension_dir / "__init__.py"
-    shutil.copy2(entry_point_src, entry_point_dst)
 
-    # Copy the phobos package
-    print("Copying phobos package...")
-    phobos_src = root_dir / "phobos"
-    phobos_dst = extension_dir / "phobos"
+def stage_extension(wheel: Path) -> Path:
+    """Lay out the extension directory in build/extension/phobos_4/."""
+    if BUILD_STAGE.exists():
+        shutil.rmtree(BUILD_STAGE.parent)
+    BUILD_STAGE.mkdir(parents=True)
+    EXT_WHEELS = BUILD_STAGE / "wheels"
+    EXT_WHEELS.mkdir()
 
-    def ignore_patterns(dir, files):
-        """Filter out files we don't want to copy."""
-        ignored = []
-        for f in files:
-            if f == '__pycache__' or f.endswith('.pyc') or f.endswith('.pyo'):
-                ignored.append(f)
-        return ignored
-
-    shutil.copytree(phobos_src, phobos_dst, ignore=ignore_patterns)
-
-    # Download Python wheels for dependencies using pip
-    print("Downloading Python wheels...")
-    wheels_dir = extension_dir / "wheels"
-    wheels_dir.mkdir(exist_ok=True)
-
-    dependencies = ["numpy", "scipy", "pyyaml", "pycollada", "pydot", "pyparsing"]
-
-    import subprocess
-    import sys
-
-    for dep in dependencies:
-        print(f"  Downloading {dep} wheel...")
-        try:
-            subprocess.check_call([
-                sys.executable, "-m", "pip", "download",
-                "--only-binary", ":all:",
-                "--dest", str(wheels_dir),
-                "--platform", "win_amd64",
-                "--python-version", "311",
-                "--no-deps",
-                dep
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except subprocess.CalledProcessError as e:
-            print(f"  Warning: Failed to download {dep}: {e}")
-
-    # Copy manifest
-    print("Copying blender_manifest.toml...")
-    shutil.copy2(root_dir / "blender_manifest.toml", extension_dir / "blender_manifest.toml")
-
-    # Copy documentation files
-    print("Copying documentation files...")
-    for doc_file in ["README.md", "LICENSE"]:
-        src = root_dir / doc_file
+    print(f"Staging {BUILD_STAGE}")
+    # The single addon entry point — the only Python file Blender sees.
+    shutil.copy2(ENTRY_SRC, BUILD_STAGE / "__init__.py")
+    # The manifest, with `wheels = ["./wheels/phobos_4-*.whl"]` already set.
+    shutil.copy2(MANIFEST_SRC, BUILD_STAGE / "blender_manifest.toml")
+    # Our package, bundled as a wheel.
+    shutil.copy2(wheel, EXT_WHEELS / wheel.name)
+    # Docs.
+    for name in ("README.md", "LICENSE"):
+        src = ROOT / name
         if src.exists():
-            shutil.copy2(src, extension_dir / doc_file)
+            shutil.copy2(src, BUILD_STAGE / name)
+    return BUILD_STAGE
 
-    # Create zip file for distribution
-    zip_path = dist_dir / f"{extension_id}.zip"
-    print(f"Creating zip file: {zip_path}")
 
-    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-        for file_path in extension_dir.rglob('*'):
-            if file_path.is_file():
-                arcname = file_path.relative_to(build_dir)
-                zipf.write(file_path, arcname)
-
-    print(f"\n{'='*60}")
-    print(f"Extension built successfully!")
-    print(f"{'='*60}")
-    print(f"Extension directory: {extension_dir}")
-    print(f"Zip file: {zip_path}")
-    print(f"\nTo install in Blender:")
-    print(f"1. Open Blender 4.2+")
-    print(f"2. Go to Edit > Preferences > Get Extensions")
-    print(f"3. Click the dropdown menu (top right) > Install from Disk")
-    print(f"4. Select: {zip_path}")
-    print(f"\nAlternatively, extract to:")
-    print(f"  Windows: %APPDATA%\\Blender Foundation\\Blender\\4.x\\extensions\\user_default\\")
-    print(f"  macOS: ~/Library/Application Support/Blender/4.x/extensions/user_default/")
-    print(f"  Linux: ~/.config/blender/4.x/extensions/user_default/")
-
+def write_zip(staged: Path) -> Path:
+    zip_path = DIST / "phobos_4.zip"
+    print(f"Zipping -> {zip_path}")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for fp in staged.rglob("*"):
+            if fp.is_file():
+                zf.write(fp, fp.relative_to(staged.parent))
     return zip_path
 
 
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check-deps",
+        action="store_true",
+        help="Print the resolved transitive deps (via uv pip install --dry-run) "
+             "and exit. Useful for verifying the manifest's wheels list.",
+    )
+    args = parser.parse_args()
+
+    if args.check_deps:
+        run(["uv", "pip", "install", "--dry-run", "."])
+        return 0
+
+    DIST.mkdir(parents=True, exist_ok=True)
+    wheel = build_wheel()
+    staged = stage_extension(wheel)
+    zip_path = write_zip(staged)
+    size = zip_path.stat().st_size / 1024
+    print()
+    print("=" * 60)
+    print(f"Built: {zip_path}  ({size:.0f} KB)")
+    print(f"Wheel: {wheel.name}")
+    print("=" * 60)
+    return 0
+
+
 if __name__ == "__main__":
-    build_extension()
+    sys.exit(main())
