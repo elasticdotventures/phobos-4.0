@@ -228,6 +228,10 @@ def register():
         blender.operators.poses.register()
         blender.phobosgui.register()
     except ImportError:
+        # Show what really failed; the message below hides it.
+        import traceback
+        traceback.print_exc()
+
         def draw(self, context):
             self.layout.label(text=installation_finished_message)
         if not bpy.app.background:
