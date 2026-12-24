@@ -10,20 +10,13 @@ tags = ["Rigging", "Import-Export"]
 blender_version_min = "4.2.0"
 maintainer = "Elastic Ventures <brianh@elastic.ventures>"
 
-[[maintainers]]
-name = "Elastic Ventures"
-email = "brianh@elastic.ventures"
-
 website = "https://github.com/elasticdotventures/phobos-4.0"
 issue_tracker = "https://github.com/elasticdotventures/phobos-4.0/issues"
 documentation = "https://github.com/elasticdotventures/phobos-4.0#readme"
 
 # Python dependencies bundled as wheels
-# Our package, shipped as a wheel. Its install_requires (pyyaml, numpy,
-# scipy, pycollada, pydot, pyparsing) tells Blender's extension install
-# path what else to fetch from PyPI at install time. No more shipping
-# stale platform-specific wheel names that break the moment Blender
-# bumps a Python patch.
+# Our package, shipped as a wheel. Blender installs listed wheels only; it does
+# not resolve their dependencies, which must already be in Blender's Python.
 wheels = [
   "./wheels/phobos_4-4.0.0-py3-none-any.whl",
 ]
