@@ -206,7 +206,11 @@ def setJointConstraints(
     joint['joint/limits/lower2'] = lower2
     joint['joint/limits/upper2'] = upper2
     joint.data.bones.active = joint.pose.bones[0].bone
-    joint.data.bones.active.select = True
+    # Blender 5.0 moved bone selection from Bone to PoseBone.
+    if bpy.app.version >= (5, 0, 0):
+        joint.pose.bones[0].select = True
+    else:
+        joint.data.bones.active.select = True
     remove_screwdrivers(joint)
     if jointtype == 'revolute':
         set_revolute(joint, lower, upper)
