@@ -327,6 +327,8 @@ class Robot(SMURFRobot):
             if additional_meshes is None:
                 additional_meshes = []
             meshes = [_mesh_format] + additional_meshes
+            if rel_mesh_pathes is None:
+                rel_mesh_pathes = resources.get_default_rel_mesh_paths()
             for mf in [f.lower() for f in meshes]:
                 self.export_meshes(mesh_output_dir=os.path.join(outputdir, rel_mesh_pathes[mf]), format=mf)
         # Export the smurf files
