@@ -27,12 +27,13 @@ from ..utils import misc, git, transform
 from ..utils.transform import inv
 from ..utils.xml import read_relative_filename
 from ..common import defs as phobos_defs
-from ..blender.utils.blender import blenderVersionIsAtLeast
 
 MESH_INFO_KEYS = ["vertex_normals", "texture_coords", "vertices", "faces"]
 MESH_DATA_TYPES = ["trimesh.base.Trimesh", "trimesh.scene.scene.Scene", "file_obj", "file_stl", "file_dae", "file_iv"]
 if BPY_AVAILABLE:
     import bpy
+    # imports bpy, so only usable inside Blender
+    from ..blender.utils.blender import blenderVersionIsAtLeast
 
     def _bpy_mesh_dc(inst, memo={}):
         log.debug(f"Skipping deepcopy of {type(inst)}")
@@ -1074,7 +1075,7 @@ class Mesh(Representation, SmurfBase):
             return
         # export for blender
         # A new file handler API was introduced in Blender 4.1
-        b41Export = blenderVersionIsAtLeast((4,1))
+        b41Export = BPY_AVAILABLE and blenderVersionIsAtLeast((4,1))
         if BPY_AVAILABLE and isinstance(self.mesh_object, bpy.types.Mesh):
             from ..blender.utils import blender as bUtils
             objname = "tmp_export_"+self.unique_name
