@@ -13,8 +13,9 @@
 Contains the Blender operators used to edit/add poses for Phobos models.
 """
 
-import bgl
 import blf
+import gpu
+from gpu_extras.batch import batch_for_shader
 import bpy
 from bpy.props import StringProperty, EnumProperty
 from bpy.types import Operator
@@ -205,41 +206,32 @@ def draw_preview_callback(self):
             # Draw information
             font_id = 0  # XXX, need to find out how best to get this.
             blf.position(font_id, tex_start_x, tex_end_y + 20, 0)
-            blf.size(font_id, 20, 72)
+            blf.size(font_id, 20)
             blf.draw(font_id, active_preview.label)
 
-            tex = im.bindcode
-            bgl.glEnable(bgl.GL_TEXTURE_2D)
-            # if using blender 2.77 change tex to tex[0]
-            bgl.glBindTexture(bgl.GL_TEXTURE_2D, tex)
+            gpu.state.blend_set('ALPHA')
 
-            # Background
-            bgl.glEnable(bgl.GL_BLEND)
+            # Dim the viewport behind the preview
+            shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+            batch = batch_for_shader(shader, 'TRI_FAN', {
+                "pos": ((0, 0), (0, view_height), (view_width, view_height), (view_width, 0)),
+            })
+            shader.uniform_float("color", (0.0, 0.0, 0.0, 0.3))
+            batch.draw(shader)
 
-            bgl.glBegin(bgl.GL_QUADS)
-            bgl.glColor4f(0, 0, 0, 0.3)
-            bgl.glVertex2i(0, 0)
-            bgl.glVertex2i(0, view_height)
-            bgl.glVertex2i(view_width, view_height)
-            bgl.glVertex2i(view_width, 0)
+            # Draw the preview image
+            shader = gpu.shader.from_builtin('IMAGE')
+            batch = batch_for_shader(shader, 'TRI_FAN', {
+                "pos": (
+                    (tex_start_x, tex_start_y), (tex_start_x, tex_end_y),
+                    (tex_end_x, tex_end_y), (tex_end_x, tex_start_y),
+                ),
+                "texCoord": ((0, 0), (0, 1), (1, 1), (1, 0)),
+            })
+            shader.uniform_sampler("image", gpu.texture.from_image(im))
+            batch.draw(shader)
 
-            # Draw Image
-            bgl.glColor4f(1, 1, 1, 1)
-            bgl.glTexCoord2f(0, 0)
-            bgl.glVertex2i(int(tex_start_x), int(tex_start_y))
-            bgl.glTexCoord2f(0, 1)
-            bgl.glVertex2i(int(tex_start_x), int(tex_end_y))
-            bgl.glTexCoord2f(1, 1)
-            bgl.glVertex2i(int(tex_end_x), int(tex_end_y))
-            bgl.glTexCoord2f(1, 0)
-            bgl.glVertex2i(int(tex_end_x), int(tex_start_y))
-            bgl.glEnd()
-
-            # restore opengl defaults
-            bgl.glColor4f(0.0, 0.0, 0.0, 1.0)
-            bgl.glDisable(bgl.GL_QUADS)
-            bgl.glDisable(bgl.GL_BLEND)
-            bgl.glDisable(bgl.GL_TEXTURE_2D)
+            gpu.state.blend_set('NONE')
 
 
 class ChangePreviewOperator(bpy.types.Operator):
